@@ -95,7 +95,25 @@ async function askGemini(message, history) {
   return text;
 }
 
+async function generateImageFree(prompt) {
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1024&height=1024&nologo=true`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('Free image service error: ' + response.status);
+  const buf = Buffer.from(await response.arrayBuffer());
+  const mime = response.headers.get('content-type') || 'image/jpeg';
+  return `data:${mime};base64,${buf.toString('base64')}`;
+}
+
 async function generateImage(prompt) {
+  try {
+    return await generateImageGemini(prompt);
+  } catch (err) {
+    console.error('Gemini image failed, using free fallback:', err.status || '', err.detail || err.message);
+    return generateImageFree(prompt);
+  }
+}
+
+async function generateImageGemini(prompt) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${IMAGE_MODEL}:generateContent`;
   const response = await fetch(url, {
     method: 'POST',
