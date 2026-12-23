@@ -5,7 +5,7 @@ const http = require('http');
 
 const PORT = process.env.PORT || 3000;
 const API_KEY = process.env.GEMINI_API_KEY || '';
-const MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image';
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || 'https://johanlee434.github.io';
 const MAX_MESSAGE_LENGTH = 2000;
