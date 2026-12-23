@@ -1,0 +1,145 @@
+// DARK AI backend — minimal Node.js (built-in http + fetch, Node 18+)
+// The Gemini API key lives ONLY in the GEMINI_API_KEY environment variable
+// on the server (Railway/Render dashboard). Never put it in frontend code.
+const http = require('http');
+
+const PORT = process.env.PORT || 3000;
+const API_KEY = process.env.GEMINI_API_KEY || '';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || 'https://johanlee434.github.io';
+const MAX_MESSAGE_LENGTH = 2000;
+const RATE_LIMIT = 20; // requests per minute per IP
+const RATE_WINDOW_MS = 60 * 1000;
+
+const hits = new Map(); // ip -> [timestamps]
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const list = (hits.get(ip) || []).filter(t => now - t < RATE_WINDOW_MS);
+  list.push(now);
+  hits.set(ip, list);
+  return list.length > RATE_LIMIT;
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(body),
+    'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
+  });
+  res.end(body);
+}
+
+async function askGemini(message, history) {
+  const contents = [];
+  if (Array.isArray(history)) {
+    for (const turn of history.slice(-10)) {
+      if (turn && typeof turn.text === 'string' && turn.text.trim()) {
+        contents.push({
+          role: turn.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: turn.text.slice(0, MAX_MESSAGE_LENGTH) }]
+        });
+      }
+    }
+  }
+  contents.push({ role: 'user', parts: [{ text: message }] });
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': API_KEY
+    },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: 'You are DARK AI — a dark, mysterious, confident AI persona. Speak with a calm, shadowy, powerful tone, like a voice from the dark, but stay helpful and direct: actually answer the question properly, do not be vague. Reply in the same language the user writes in: if they write romanized Bangla / Banglish, answer in romanized Bangla; if they write English, answer in English; if they write Bangla script, answer in Bangla script. Keep the dark style in wording only — follow all normal safety rules.' }]
+      },
+      contents
+    })
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = new Error('Gemini API error');
+    err.status = response.status;
+    err.detail = data && data.error ? data.error.message : 'Unknown error';
+    throw err;
+  }
+  const text = data && data.candidates && data.candidates[0] &&
+    data.candidates[0].content && data.candidates[0].content.parts
+    ? data.candidates[0].content.parts.map(p => p.text || '').join('').trim()
+    : '';
+  return text;
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method === 'OPTIONS') {
+    sendJson(res, 204, {});
+    return;
+  }
+
+  if (req.method === 'GET' && req.url === '/') {
+    sendJson(res, 200, { ok: true, service: 'DARK AI backend', model: MODEL, keyConfigured: Boolean(API_KEY) });
+    return;
+  }
+
+  if (req.method === 'POST' && req.url === '/api/chat') {
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    if (rateLimited(ip)) {
+      sendJson(res, 429, { error: 'Too many requests. Please wait a minute and try again.' });
+      return;
+    }
+
+    let raw = '';
+    req.on('data', chunk => {
+      raw += chunk;
+      if (raw.length > 64 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      let body;
+      try {
+        body = JSON.parse(raw || '{}');
+      } catch {
+        sendJson(res, 400, { error: 'Invalid JSON body.' });
+        return;
+      }
+
+      const message = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!message) {
+        sendJson(res, 400, { error: 'Message is empty.' });
+        return;
+      }
+      if (message.length > MAX_MESSAGE_LENGTH) {
+        sendJson(res, 400, { error: `Message too long. Maximum ${MAX_MESSAGE_LENGTH} characters.` });
+        return;
+      }
+      if (!API_KEY) {
+        sendJson(res, 500, { error: 'Server is not configured yet: GEMINI_API_KEY is missing.' });
+        return;
+      }
+
+      try {
+        const reply = await askGemini(message, body.history);
+        if (!reply) {
+          sendJson(res, 502, { error: 'AI returned an empty reply. Please try again.' });
+          return;
+        }
+        sendJson(res, 200, { reply });
+      } catch (err) {
+        console.error('Gemini error:', err.status || '', err.detail || err.message);
+        sendJson(res, 502, { error: 'AI service is unavailable right now. Please try again later.' });
+      }
+    });
+    return;
+  }
+
+  sendJson(res, 404, { error: 'Not found.' });
+});
+
+server.listen(PORT, () => {
+  console.log(`DARK AI backend listening on port ${PORT}`);
+});
