@@ -1,0 +1,9 @@
+{
+  "name": "dark-ai-backend",
+  "version": "1.0.0",
+  "description": "Backend for DARK AI chat — proxies messages to Google Gemini, API key stays on the server",
+  "main": "server.js",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node server.js" }
+}
